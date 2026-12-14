@@ -768,7 +768,9 @@ public class SchematicCommands {
         //If player forgot -p argument
         boolean playerFolder = Settings.settings().PATHS.PER_PLAYER_SCHEMATICS;
         UUID uuid = playerFolder ? actor.getUniqueId() : null;
-        List<File> files = UtilityCommands.getFiles(dir, actor, args, formatName, playerFolder, oldFirst, newFirst);
+        //Happy-HG fork: a name filter searches all subfolders; hits are shown with their path below the schematics folder
+        final boolean searchAll = !playerFolder && UtilityCommands.hasNameFilter(dir, args);
+        List<File> files = UtilityCommands.getFiles(dir, actor, args, formatName, playerFolder, oldFirst, newFirst, !playerFolder);
         List<Map.Entry<URI, String>> entries = UtilityCommands.filesToEntry(dir, files, uuid);
 
         Function<URI, Boolean> isLoaded = multi == null ? f -> false : multi::contains;
@@ -808,7 +810,18 @@ public class SchematicCommands {
                                 ))
                         );
                     }
-                    TextComponent msgElem = TextComponent.of(name);
+                    String shown = name;
+                    if (searchAll && type != UtilityCommands.URIType.URL && type != UtilityCommands.URIType.OTHER) {
+                        shown = path.replace(File.separatorChar, '/');
+                        if (type == UtilityCommands.URIType.FILE) {
+                            int slash = shown.lastIndexOf('/');
+                            int dot = shown.lastIndexOf('.');
+                            if (dot > slash + 1) {
+                                shown = shown.substring(0, dot);
+                            }
+                        }
+                    }
+                    TextComponent msgElem = TextComponent.of(shown);
                     if (type != UtilityCommands.URIType.DIRECTORY) {
                         msgElem = msgElem.clickEvent(ClickEvent.of(ClickEvent.Action.SUGGEST_COMMAND, loadSingle + " " + path));
                         msgElem = msgElem.hoverEvent(HoverEvent.of(

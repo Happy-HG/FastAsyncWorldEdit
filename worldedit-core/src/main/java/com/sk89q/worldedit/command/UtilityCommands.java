@@ -92,10 +92,12 @@ import java.text.NumberFormat;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -924,8 +926,87 @@ public class UtilityCommands {
             boolean oldFirst,
             boolean newFirst
     ) {
+        return getFiles(dir, actor, args, formatName, playerFolder, oldFirst, newFirst, false);
+    }
+
+    //Happy-HG fork start: a name filter searches every subfolder (//schem list <filter>)
+    public static final int SUBFOLDER_SEARCH_MAX_DEPTH = 16;
+
+    /**
+     * True when {@code args} hold a name filter (not only folder paths or the keywords me/mine/local/private/public/global/all).
+     * A folder path is an argument ending with {@code /} or naming an existing folder below {@code dir} (e.g. {@code builds/houses}).
+     */
+    public static boolean hasNameFilter(File dir, List<String> args) {
+        String dirFilter = File.separator;
+        for (String arg : args) {
+            switch (arg.toLowerCase(Locale.ROOT)) {
+                case "", "me", "mine", "local", "private", "public", "global", "all" -> {
+                }
+                default -> {
+                    String folder = asFolderPath(dir, dirFilter, arg);
+                    if (folder == null) {
+                        return true;
+                    }
+                    dirFilter = dirFilter + folder;
+                }
+            }
+        }
+        return false;
+    }
+
+    // arg as a folder path (ending with the separator) when it ends with '/' or names an existing folder, else null
+    private static String asFolderPath(File dir, String dirFilter, String arg) {
+        if (arg.endsWith("/") || arg.endsWith(File.separator)) {
+            return arg.replace("/", File.separator);
+        }
+        if ((arg.contains("/") || arg.contains(File.separator)) && !arg.contains("..")) {
+            String folder = arg.replace("/", File.separator) + File.separator;
+            if (MainUtil.resolveRelative(new File(dir, dirFilter + folder)).isDirectory()) {
+                return folder;
+            }
+        }
+        return null;
+    }
+
+    private static void allFilesRecursive(File folder, int depth, Set<String> visited, Consumer<File> task) {
+        if (depth > SUBFOLDER_SEARCH_MAX_DEPTH) {
+            return;
+        }
+        try {
+            if (!visited.add(folder.getCanonicalPath())) {
+                return; // symlink loop
+            }
+        } catch (IOException e) {
+            return;
+        }
+        File[] files = folder.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File f : files) {
+            if (f.getName().startsWith(".")) {
+                continue;
+            }
+            task.accept(f);
+            if (f.isDirectory()) {
+                allFilesRecursive(f, depth + 1, visited, task);
+            }
+        }
+    }
+
+    public static List<File> getFiles(
+            File dir,
+            Actor actor,
+            List<String> args,
+            String formatName,
+            boolean playerFolder,
+            boolean oldFirst,
+            boolean newFirst,
+            boolean searchSubfolders
+    ) {
         List<File> fileList = new LinkedList<>();
-        getFiles(dir, actor, args, formatName, playerFolder, fileList::add);
+        getFiles(dir, actor, args, formatName, playerFolder, searchSubfolders, fileList::add);
+    //Happy-HG fork end
 
         if (fileList.isEmpty()) {
             actor.print(Caption.of("fawe.worldedit.schematic.schematic.none"));
@@ -968,6 +1049,22 @@ public class UtilityCommands {
             boolean playerFolder,
             Consumer<File> forEachFile
     ) {
+        getFiles(dir, actor, args, formatName, playerFolder, false, forEachFile);
+    }
+
+    public static void getFiles(
+            File dir,
+            Actor actor,
+            List<String> args,
+            String formatName,
+            boolean playerFolder,
+            boolean searchSubfolders,
+            Consumer<File> forEachFile
+    ) {
+        //Happy-HG fork: only for the shared folder (no per-player schematics): folder paths without the trailing '/' list
+        // that folder, and a name filter searches every subfolder
+        final boolean folderPaths = searchSubfolders && !playerFolder;
+        searchSubfolders = folderPaths && hasNameFilter(dir, args);
         Consumer<File> rootFunction = forEachFile;
         //schem list all <path>
 
@@ -988,6 +1085,11 @@ public class UtilityCommands {
                         listGlobal = true;
                     }
                     default -> {
+                        //Happy-HG fork: an existing folder path without the trailing '/' (builds/houses) lists that folder
+                        if (folderPaths && !arg.endsWith("/") && !arg.endsWith(File.separator)
+                                && asFolderPath(dir, dirFilter, arg) != null) {
+                            arg = asFolderPath(dir, dirFilter, arg);
+                        }
                         if (arg.endsWith("/") || arg.endsWith(File.separator)) {
                             arg = arg.replace("/", File.separator);
                             String newDirFilter = dirFilter + arg;
@@ -1096,16 +1198,54 @@ public class UtilityCommands {
         } else {
             File rel = MainUtil.resolveRelative(new File(dir, dirFilter));
             if (rel.exists()) {
-                allFiles(rel.listFiles(), false, forEachFile);
+                if (searchSubfolders && !filters.isEmpty()) {
+                    allFilesRecursive(rel, 0, new HashSet<>(), forEachFile); //Happy-HG fork
+                } else {
+                    allFiles(rel.listFiles(), false, forEachFile);
+                }
             }
         }
         if (!filters.isEmpty() && !toFilter.isEmpty()) {
-            List<File> result = filter(toFilter, filters);
+            List<File> result = searchSubfolders ? filterSubfolders(dir, toFilter, filters) : filter(toFilter, filters);
             for (File file : result) {
                 rootFunction.accept(file);
             }
         }
     }
+
+    //Happy-HG fork start: match like filter() (name starts with, else name contains); a filter with '/' matches the path
+    private static List<File> filterSubfolders(File root, List<File> fileList, List<String> filters) {
+        for (String filter : filters) {
+            if (fileList.isEmpty()) {
+                return fileList;
+            }
+            String lowerFilter = filter.toLowerCase(Locale.ROOT).replace("/", File.separator);
+            boolean byPath = lowerFilter.contains(File.separator);
+            List<String> names = new ArrayList<>(fileList.size());
+            URI rootUri = root.toURI();
+            for (File f : fileList) {
+                // relative path without getPath(): that one probes the clipboard format of every file (reads it, logs folders)
+                String name = byPath ? rootUri.relativize(f.toURI()).getPath() : f.getName();
+                names.add(name.toLowerCase(Locale.ROOT).replace("/", File.separator));
+            }
+            List<File> newList = new ArrayList<>();
+            for (int i = 0; i < names.size(); i++) {
+                if (names.get(i).startsWith(lowerFilter)) {
+                    newList.add(fileList.get(i));
+                }
+            }
+            if (newList.isEmpty()) {
+                for (int i = 0; i < names.size(); i++) {
+                    if (names.get(i).contains(lowerFilter)) {
+                        newList.add(fileList.get(i));
+                    }
+                }
+            }
+            fileList = newList;
+        }
+        return fileList;
+    }
+    //Happy-HG fork end
 
     private static List<File> filter(List<File> fileList, List<String> filters) {
         String[] normalizedNames = new String[fileList.size()];
