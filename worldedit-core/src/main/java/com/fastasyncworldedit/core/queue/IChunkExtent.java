@@ -125,8 +125,14 @@ public interface IChunkExtent<T extends IChunk> extends Extent {
 
     @Override
     default Entity createEntity(Location location, BaseEntity entity, UUID uuid) {
+        // Happy-HG fork: an entity without NBT (non-serialisable, see ExtentEntityCopy) cannot be created;
+        // skip it instead of throwing a NullPointerException that aborts the whole edit (e.g. //paste of an old clipboard).
+        final LinCompoundTag entityNbt = entity.getNbt();
+        if (entityNbt == null) {
+            return null;
+        }
         final IChunk chunk = getOrCreateChunk(location.getBlockX() >> 4, location.getBlockZ() >> 4);
-        Map<String, LinTag<?>> map = new HashMap<>(entity.getNbt().value()); //do not modify original entity data
+        Map<String, LinTag<?>> map = new HashMap<>(entityNbt.value()); //do not modify original entity data
         map.put("Id", LinStringTag.of(entity.getType().getName()));
 
         //Set pos

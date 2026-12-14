@@ -133,7 +133,11 @@ public class ExtentEntityCopy implements EntityFunction {
     public boolean apply(Entity entity) throws WorldEditException {
         BaseEntity state = entity.getState();
         //FAWE start - Don't copy players
-        if (state != null && state.getType() != EntityTypes.PLAYER) {
+        // Happy-HG fork: also skip entities the server refuses to serialise (Entity#save() == false, so the
+        // lazily-saved NBT is null): setPersistent(false) plugin entities (EchoPet/MiniaturePets/ProdigyGadget...), leash
+        // knots, passengers. FAWE 2.15.5/2.16.0 copied them anyway and threw a NullPointerException in createEntity
+        // (//stack, //move, //copy then //paste). Like players, they are now never copied and never removed.
+        if (state != null && state.getType() != EntityTypes.PLAYER && state.getNbt() != null) {
             //FAWE end
             Location newLocation;
             Location location = entity.getLocation();
