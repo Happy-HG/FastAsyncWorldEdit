@@ -109,6 +109,8 @@ public class WEManager {
         player.setMeta("lastMaskWorld", world);
         Set<FaweMask> masks = player.getMeta("lastMask");
         Set<Region> regions = new HashSet<>();
+        // Happy-HG fork: true only when a still-valid cached mask contains the player's position
+        boolean cachedMaskCoversPlayer = false;
 
         if (masks == null || !isWhitelist) {
             masks = new HashSet<>();
@@ -136,13 +138,18 @@ public class WEManager {
                 if (!removed && inMask) {
                     return regions.toArray(new Region[0]);
                 }
+                cachedMaskCoversPlayer = inMask;
             }
         }
         synchronized (masks) {
             for (FaweMaskManager manager : managers) {
                 if (player.hasPermission("fawe." + manager.getKey())) {
                     try {
-                        if (manager.isExclusive() && !masks.isEmpty()) {
+                        // Happy-HG fork: upstream skipped an exclusive manager (e.g. exclusive-managers: [plotsquared])
+                        // whenever ANY mask was cached, so after the first edit in plot A the player stayed pinned
+                        // to plot A for the whole session: //paste, //set... in another own/trusted/added plot B silently
+                        // changed 0 blocks until relog. Only skip it when a cached mask already covers the player.
+                        if (manager.isExclusive() && !masks.isEmpty() && cachedMaskCoversPlayer) {
                             continue;
                         }
                         final FaweMask mask = manager.getMask(
