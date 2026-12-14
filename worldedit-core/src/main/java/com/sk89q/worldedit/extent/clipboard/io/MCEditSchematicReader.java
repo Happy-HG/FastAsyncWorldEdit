@@ -50,6 +50,7 @@ import org.apache.logging.log4j.Logger;
 import org.enginehub.linbus.tree.LinByteArrayTag;
 import org.enginehub.linbus.tree.LinCompoundTag;
 import org.enginehub.linbus.tree.LinRootEntry;
+import org.enginehub.linbus.tree.LinStringTag;
 import org.enginehub.linbus.tree.LinTagType;
 
 import java.io.IOException;
@@ -250,7 +251,11 @@ public class MCEditSchematicReader extends NBTSchematicReader {
         var entityList = schematicTag.findListTag("Entities", LinTagType.compoundTag());
         if (entityList != null) {
             for (LinCompoundTag tag : entityList.value()) {
-                String id = convertEntityId(tag.getTag("id", LinTagType.stringTag()).value());
+                LinStringTag idTag = tag.findTag("id", LinTagType.stringTag()); // Happy-HG fork
+                if (idTag == null) {
+                    idTag = tag.findTag("Id", LinTagType.stringTag());
+                }
+                String id = idTag == null ? "" : convertEntityId(idTag.value());
                 Location location = NBTConversions.toLocation(
                     clipboard,
                     tag.getListTag("Pos", LinTagType.doubleTag()),

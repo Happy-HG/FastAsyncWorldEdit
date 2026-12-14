@@ -48,6 +48,7 @@ import org.enginehub.linbus.tree.LinCompoundTag;
 import org.enginehub.linbus.tree.LinIntArrayTag;
 import org.enginehub.linbus.tree.LinIntTag;
 import org.enginehub.linbus.tree.LinListTag;
+import org.enginehub.linbus.tree.LinStringTag;
 import org.enginehub.linbus.tree.LinTagType;
 
 import java.io.IOException;
@@ -233,7 +234,20 @@ public class ReaderUtil { //FAWE - make public
             return;
         }
         for (LinCompoundTag entityTag : entList) {
-            String id = entityTag.getTag("Id", LinTagType.stringTag()).value();
+            // Happy-HG fork: "Id", else vanilla "id" (top level, or inside Data for v3); skip one without either
+            LinStringTag idTag = entityTag.findTag("Id", LinTagType.stringTag());
+            if (idTag == null || idTag.value().isEmpty()) {
+                idTag = entityTag.findTag("id", LinTagType.stringTag());
+            }
+            if ((idTag == null || idTag.value().isEmpty()) && positionIsRelative) {
+                LinCompoundTag data = entityTag.findTag("Data", LinTagType.compoundTag());
+                idTag = data != null ? data.findTag("id", LinTagType.stringTag()) : null;
+            }
+            if (idTag == null || idTag.value().isEmpty()) {
+                LOGGER.warn("Skipping entity without Id/id when reading schematic");
+                continue;
+            }
+            String id = idTag.value();
             LinCompoundTag.Builder values = extractData(positionIsRelative, entityTag);
             LinCompoundTag dataTag = values.putString("id", id).build();
             dataTag = fixer.fixUp(DataFixer.FixTypes.ENTITY, dataTag);

@@ -42,6 +42,7 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.enginehub.linbus.tree.LinCompoundTag;
 import org.enginehub.linbus.tree.LinIntArrayTag;
+import org.enginehub.linbus.tree.LinStringTag;
 import org.enginehub.linbus.tree.LinTagType;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -443,10 +444,14 @@ public class FastSchematicReaderV3 implements ClipboardReader {
                         z = stream.readDouble();
                     }
                     case NBTConstants.TYPE_STRING -> {
-                        if (!stream.readUTF().equals("Id")) {
+                        String name = stream.readUTF();
+                        if (!name.equals("Id") && !name.equals("id")) { // Happy-HG fork: also vanilla "id"
                             throw new IOException("Expected STRING tag to be Id");
                         }
-                        id = stream.readUTF();
+                        String value = stream.readUTF();
+                        if (id == null || name.equals("Id")) {
+                            id = value;
+                        }
                     }
                     case NBTConstants.TYPE_COMPOUND -> {
                         if (!stream.readUTF().equals("Data")) {
@@ -460,8 +465,13 @@ public class FastSchematicReaderV3 implements ClipboardReader {
                     default -> throw new IOException("Unexpected tag in compound: " + type);
                 }
             }
-            if (id == null) {
-                throw new IOException("Missing Id tag in compound");
+            if ((id == null || id.isEmpty()) && tag != null) { // Happy-HG fork: vanilla "id" inside Data
+                LinStringTag dataId = tag.findTag("id", LinTagType.stringTag());
+                id = dataId != null ? dataId.value() : null;
+            }
+            if (id == null || id.isEmpty()) {
+                LOGGER.warn("Skipping entry without Id/id @ {},{},{}", x, y, z);
+                continue;
             }
             if (x < 0 || y < 0 || z < 0) {
                 throw new IOException("Missing position for entity " + id);

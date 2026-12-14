@@ -30,6 +30,7 @@ import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockStateHolder;
 import com.sk89q.worldedit.world.block.BlockTypes;
 import com.sk89q.worldedit.world.block.BlockTypesCache;
+import com.sk89q.worldedit.world.entity.EntityTypes;
 import org.apache.logging.log4j.Logger;
 import org.enginehub.linbus.tree.LinCompoundTag;
 import org.enginehub.linbus.tree.LinTagType;
@@ -248,6 +249,7 @@ public class DiskOptimizedClipboard extends LinearClipboard {
     }
 
     private void loadNBTFromFileFooter(int nbtCount, int entitiesCount, long biomeLength) throws IOException {
+        boolean warnedNoId = false;
         int biomeBlocksLength = headerSize + (getVolume() << 1) + (hasBiomes ? (int) biomeLength : 0);
         MappedByteBuffer tmp = fileChannel.map(FileChannel.MapMode.READ_ONLY, biomeBlocksLength, braf.length());
         try (NBTInputStream nbtIS = new NBTInputStream(MainUtil.getCompressedIS(new ByteBufferInputStream(tmp)))) {
@@ -263,15 +265,24 @@ public class DiskOptimizedClipboard extends LinearClipboard {
             }
             while (entitiesCount > 0 && iter.hasNext()) {
                 CompoundTag tag = iter.next();
+                entitiesCount--; // Happy-HG fork: a bad entry skips only itself
                 Tag posTag = tag.getValue().get("Pos");
                 if (posTag == null) {
                     LOGGER.warn("Missing pos tag: {}", tag);
-                    return;
+                    continue;
                 }
                 List<DoubleTag> pos = (List<DoubleTag>) posTag.getValue();
                 double x = pos.get(0).getValue();
                 double y = pos.get(1).getValue();
                 double z = pos.get(2).getValue();
+                String entityId = BaseEntity.entityId(tag); // Happy-HG fork: "Id", else vanilla "id"
+                if (entityId.isEmpty() || EntityTypes.parse(entityId) == null) {
+                    if (!warnedNoId) {
+                        warnedNoId = true;
+                        LOGGER.warn("Clipboard {}: skipping entity with missing/unknown id '{}' at {},{},{}", file.getName(), entityId, x, y, z);
+                    }
+                    continue;
+                }
                 BaseEntity entity = new BaseEntity(tag);
                 BlockArrayClipboard.ClipboardEntity clipboardEntity = new BlockArrayClipboard.ClipboardEntity(
                         this,
@@ -283,7 +294,6 @@ public class DiskOptimizedClipboard extends LinearClipboard {
                         entity
                 );
                 this.entities.add(clipboardEntity);
-                entitiesCount--;
             }
         } catch (Exception e) {
             e.printStackTrace();
